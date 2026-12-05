@@ -1,4 +1,71 @@
-# ECE 567 RL Project — MQE Reproduction
+# ECE 567 Reinforcement Learning Projects
+
+Two projects live here:
+
+| Folder | What it is |
+|---|---|
+| [`adaptive-mappo/`](adaptive-mappo/) | **Adaptive MAPPO**: multi-agent PPO with a learned blend of the team critic and each agent's own critic. [Paper (PDF)](EECS567_Phase2%20(2).pdf) |
+| [`mqe-release/`](mqe-release/) | **MQE reproduction**: Table 4 of *Multistep Quasimetric Learning for Scalable Goal-Conditioned RL* (ICLR 2026) |
+
+---
+
+## Adaptive MAPPO
+
+**The problem.** In cooperative multi-agent RL there is a choice of critic. MAPPO gives the critic the
+whole team's state: it understands teamwork, but its signal is noisy for any single agent ("did we
+win because of me?"). IPPO gives each agent a critic over its own view. In our baselines neither wins
+everywhere: they trade places from task to task, and even within one training run.
+
+**The idea.** Let each task find its own mix. Every agent's value target is a blend
+
+```
+V_mix = α · V_global + (1 − α) · V_local
+```
+
+where α is learned. `AdaptiveAlphaNetwork` (`algorithms/adaptive_mappo.py`) computes α as a sigmoid
+over features of the two critics: `global`, `local`, `disagree`, `team_var`, `risk` and `ratio`
+(any subset can be ablated in `conf/algorithm/adaptive_mappo.yaml`). Features are normalized against
+the team critic's batch statistics, so they mean the same thing on tasks whose rewards are on very
+different scales, while the blend itself uses the raw values so the PPO target stays on the reward's
+real scale. The mean α is logged during training so you can watch the mix evolve.
+`scheduled_mappo.py` adds a fixed schedule (for example linear from MAPPO to IPPO) for comparison.
+
+Built on [BenchMARL](https://github.com/facebookresearch/BenchMARL) / TorchRL.
+
+**Experiments.** Adaptive MAPPO against pure MAPPO (α = 1), pure IPPO (α = 0) and three fixed
+blends (α = 0.25, 0.5, 0.75), on two PettingZoo tasks (Multiwalker, Simple World Comm) and two VMAS
+tasks (Navigation, Balance): 6 methods × 4 tasks × 3 seeds = **72 runs** of 3M frames each, on the
+University of Michigan Great Lakes cluster.
+
+**Results.**
+- **Best on Multiwalker and Navigation.** On Multiwalker, the late-training drop from peak reward is
+  **21% for Adaptive MAPPO vs 49% for MAPPO**.
+- **Third on Balance**, where α simply converges to pure MAPPO.
+- **Last on Simple World Comm**, a communication task where α wandered and a low fixed α did best.
+
+**Next.** Give α the agents' observations, not just the two critic values; check whether speakers
+and listeners need different α on communication tasks; test harder coordination benchmarks with more
+agents, where a team critic gets noisier.
+
+**Running it.**
+
+```bash
+cd adaptive-mappo
+pip install -r requirements.txt              # or: bash setup_env.sh
+
+python train.py --algo mappo --seed 0        # baseline MAPPO
+python train.py --algo adaptive --seed 0     # learned α, all features
+python train.py --algo adaptive --seed 0 --features global,local,disagree   # feature ablation
+python train.py --algo scheduled --seed 0 --alpha_schedule linear --alpha_start 1.0 --alpha_end 0.0
+
+# Slurm array over seeds (SLURM_ARRAY_TASK_ID = seed)
+ALGO=adaptive ENV=navigation sbatch slurm/run_experiment.sh
+python aggregate_results.py                  # combine runs into the summary tables
+```
+
+---
+
+## MQE reproduction
 
 Reproducing Table 4 of **"Multistep Quasimetric Learning for Scalable Goal-Conditioned RL"** (ICLR 2026)
 
